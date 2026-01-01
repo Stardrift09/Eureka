@@ -31,7 +31,11 @@ def filter_traceback(s):
     return ''  # Return an empty string if no Traceback is found
 
 def block_until_training(rl_filepath, log_status=False, iter_num=-1, response_id=-1):
+    import time
     # Ensure that the RL training has started before moving on
+    # added a new part to avoid infinite loop
+    start = time.time()
+    timeout = 60
     while True:
         rl_log = file_to_string(rl_filepath)
         if "fps step:" in rl_log or "Traceback" in rl_log:
@@ -40,6 +44,9 @@ def block_until_training(rl_filepath, log_status=False, iter_num=-1, response_id
             if log_status and "Traceback" in rl_log:
                 logging.info(f"Iteration {iter_num}: Code Run {response_id} execution error!")
             break
+            if time.time() - start > timeout: # or I can detect string average reward
+                logging.warning("Timeout reached, assuming training started")
+                break
 
 if __name__ == "__main__":
     print(get_freest_gpu())

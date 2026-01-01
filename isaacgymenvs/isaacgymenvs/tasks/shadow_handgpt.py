@@ -367,7 +367,7 @@ class ShadowHandGPT(VecTask):
         self.goal_object_indices = to_torch(self.goal_object_indices, dtype=torch.long, device=self.device)
 
     def compute_reward(self, actions):
-        self.rew_buf[:], self.rew_dict = compute_reward(self.object_rot, self.goal_rot, self.fingertip_pos, self.object_pos)
+        self.rew_buf[:], self.rew_dict = compute_reward(self.object_rot, self.goal_rot, self.object_angvel)
         self.extras['gpt_reward'] = self.rew_buf.mean()
         for rew_state in self.rew_dict: self.extras[rew_state] = self.rew_dict[rew_state].mean()
         self.rew_buf[:] = compute_bonus(
@@ -763,32 +763,38 @@ import math
 import torch
 from torch import Tensor
 @torch.jit.script
-def compute_reward(object_rot: torch.Tensor, goal_rot: torch.Tensor, fingertip_pos: torch.Tensor, object_pos: torch.Tensor) -> Tuple[torch.Tensor, Dict[str, torch.Tensor]]:
-    device = object_rot.device
-    
-    # Distance between object rotation and goal rotation
-    object_goal_rot_diff = torch.norm(object_rot - goal_rot, dim=1)
-    
-    # Distance between each fingertip and the object
-    fingertip_object_diff = torch.norm(fingertip_pos - object_pos.unsqueeze(1), dim=2)
-    avg_fingertip_object_diff = fingertip_object_diff.mean(dim=1)
-    
-    # Reward Components
-    rot_reward = -object_goal_rot_diff
-    fingertip_reward = -avg_fingertip_object_diff
-    
-    # Temperature parameters for reward normalization
-    rot_temperature = torch.tensor(1.0).to(device)
-    fingertip_temperature = torch.tensor(1.0).to(device)
-    
-    # Normalize reward components using exponential function
-    rot_reward_normalized = torch.exp(rot_reward / rot_temperature)
-    fingertip_reward_normalized = torch.exp(fingertip_reward / fingertip_temperature)
-    
-    # Combine normalized rewards
-    total_reward = rot_reward_normalized + fingertip_reward_normalized
-    
-    # Store individual reward components in a dictionary
-    reward_dict = {"rot_reward": rot_reward_normalized, "fingertip_reward": fingertip_reward_normalized}
-    
-    return total_reward, reward_dict
+def compute_reward(
+    object_rot: torch.Tensor,   # (num_envs, 4)
+    goal_rot: torch.Tensor,     # (num_envs, 4)
+    object_angvel: torch.Tensor # (num_envs, 3)
+) -> Tuple[torch.Tensor, Dict[str, torch.Tensor]]:
+    eps = 1e-6
+    object_rot_norm = torch.norm(object_rot, dim=-1, keepdim=True).clamp_min(eps)
+    normalized_object_rot = object_rot / object_rot_norm
+    goal_rot_norm = torch.norm(goal_rot, dim=-1, keepdim=True).clamp_min(eps)
+    normalized_goal_rot = goal_rot / goal_rot_norm
+    goal_rot_conj = torch.cat([-normalized_goal_rot[:, :3], normalized_goal_rot[:, 3:]], dim=-1)
+    ox, oy, oz, ow = normalized_object_rot[:, 0], normalized_object_rot[:, 1], normalized_object_rot[:, 2], normalized_object_rot[:, 3]
+    gx, gy, gz, gw = goal_rot_conj[:, 0], goal_rot_conj[:, 1], goal_rot_conj[:, 2], goal_rot_conj[:, 3]
+    rx = ow * gx + ox * gw + oy * gz - oz * gy
+    ry = ow * gy - ox * gz + oy * gw + oz * gx
+    rz = ow * gz + ox * gy - oy * gx + oz * gw
+    rw = ow * gw - ox * gx - oy * gy - oz * gz
+    relative_quat = torch.stack([rx, ry, rz, rw], dim=-1)
+    rel_norm = torch.norm(relative_quat, dim=-1, keepdim=True).clamp_min(eps)
+    relative_quat = relative_quat / rel_norm
+    abs_w = torch.abs(relative_quat[:, 3]).clamp(0., 1.)
+    angle_error = 2.0 * torch.acos(abs_w)
+    r_orient = torch.exp(-2.0 * angle_error)
+    angvel_norm = torch.norm(object_angvel, dim=-1)
+    r_spin = (angle_error > 0.3).to(object_rot.dtype) * torch.exp(-2.0 * torch.abs(angvel_norm - 2.0))
+    r_stable = (angle_error <= 0.3).to(object_rot.dtype) * torch.exp(-5.0 * angvel_norm)
+    reward = 1.0 * r_orient + 0.1 * r_spin + 0.1 * r_stable
+    info = {
+        "r_orient": r_orient,
+        "r_spin": r_spin,
+        "r_stable": r_stable,
+        "angle_error": angle_error,
+        "angvel_norm": angvel_norm,
+    }
+    return reward, info

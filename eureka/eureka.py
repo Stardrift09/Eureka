@@ -16,6 +16,7 @@ from utils.file_utils import find_files_with_substring, load_tensorboard_logs
 from utils.create_task import create_task
 from utils.extract_task_code import *
 
+
 EUREKA_ROOT_DIR = os.getcwd()
 ISAAC_ROOT_DIR = f"{EUREKA_ROOT_DIR}/../isaacgymenvs/isaacgymenvs"
 
@@ -88,12 +89,63 @@ def main(cfg):
                 break
             for attempt in range(1000):
                 try:
-                    response_cur = openai.ChatCompletion.create(
-                        model=model,
-                        messages=messages,
-                        temperature=cfg.temperature,
-                        n=chunk_size
-                    )
+                    # response_cur = openai.ChatCompletion.create(
+                    #     model=model,
+                    #     messages=messages,
+                    #     temperature=cfg.temperature,
+                    #     n=chunk_size
+                    # )
+                    logging.info("using fixed repsonse")
+                    response_cur = {
+    "choices": [
+        {
+            "message": {
+                "content": """```python
+import torch
+from typing import Tuple, Dict
+
+@torch.jit.script
+def compute_reward(
+    object_rot: torch.Tensor,   # (num_envs, 4)
+    goal_rot: torch.Tensor,     # (num_envs, 4)
+    object_angvel: torch.Tensor # (num_envs, 3)
+) -> Tuple[torch.Tensor, Dict[str, torch.Tensor]]:
+    eps = 1e-6
+    object_rot_norm = torch.norm(object_rot, dim=-1, keepdim=True).clamp_min(eps)
+    normalized_object_rot = object_rot / object_rot_norm
+    goal_rot_norm = torch.norm(goal_rot, dim=-1, keepdim=True).clamp_min(eps)
+    normalized_goal_rot = goal_rot / goal_rot_norm
+    goal_rot_conj = torch.cat([-normalized_goal_rot[:, :3], normalized_goal_rot[:, 3:]], dim=-1)
+    ox, oy, oz, ow = normalized_object_rot[:, 0], normalized_object_rot[:, 1], normalized_object_rot[:, 2], normalized_object_rot[:, 3]
+    gx, gy, gz, gw = goal_rot_conj[:, 0], goal_rot_conj[:, 1], goal_rot_conj[:, 2], goal_rot_conj[:, 3]
+    rx = ow * gx + ox * gw + oy * gz - oz * gy
+    ry = ow * gy - ox * gz + oy * gw + oz * gx
+    rz = ow * gz + ox * gy - oy * gx + oz * gw
+    rw = ow * gw - ox * gx - oy * gy - oz * gz
+    relative_quat = torch.stack([rx, ry, rz, rw], dim=-1)
+    rel_norm = torch.norm(relative_quat, dim=-1, keepdim=True).clamp_min(eps)
+    relative_quat = relative_quat / rel_norm
+    abs_w = torch.abs(relative_quat[:, 3]).clamp(0., 1.)
+    angle_error = 2.0 * torch.acos(abs_w)
+    r_orient = torch.exp(-2.0 * angle_error)
+    angvel_norm = torch.norm(object_angvel, dim=-1)
+    r_spin = (angle_error > 0.3).to(object_rot.dtype) * torch.exp(-2.0 * torch.abs(angvel_norm - 2.0))
+    r_stable = (angle_error <= 0.3).to(object_rot.dtype) * torch.exp(-5.0 * angvel_norm)
+    reward = 1.0 * r_orient + 0.1 * r_spin + 0.1 * r_stable
+    info = {
+        "r_orient": r_orient,
+        "r_spin": r_spin,
+        "r_stable": r_stable,
+        "angle_error": angle_error,
+        "angvel_norm": angvel_norm,
+    }
+    return reward, info
+```"""
+            }
+        }
+    ],
+    "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+}
                     total_samples += chunk_size
                     break
                 except Exception as e:
@@ -141,7 +193,7 @@ def main(cfg):
             # Remove unnecessary imports
             lines = code_string.split("\n")
             for i, line in enumerate(lines):
-                if line.strip().startswith("def "):
+                if line.strip().startswith("def compute_reward"):
                     code_string = "\n".join(lines[i:])
                     
             # Add the Eureka Reward Signature to the environment code
@@ -157,7 +209,7 @@ def main(cfg):
                 f"self.extras['gpt_reward'] = self.rew_buf.mean()",
                 f"for rew_state in self.rew_dict: self.extras[rew_state] = self.rew_dict[rew_state].mean()",
             ]
-            indent = " " * 8
+            indent = " " * 8 #  identation cause reward is inside a class
             reward_signature = "\n".join([indent + line for line in reward_signature])
             if "def compute_reward(self)" in task_code_string:
                 task_code_string_iter = task_code_string.replace("def compute_reward(self):", "def compute_reward(self):\n" + reward_signature)
@@ -188,6 +240,7 @@ def main(cfg):
             
             # Execute the python file with flags
             rl_filepath = f"env_iter{iter}_response{response_id}.txt"
+            logging.info(f"rl file absolute path: {os.path.abspath(rl_filepath)}")
             with open(rl_filepath, 'w') as f:
                 process = subprocess.Popen(['python', '-u', f'{ISAAC_ROOT_DIR}/train.py',  
                                             'hydra/output=subprocess',

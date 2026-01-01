@@ -15,7 +15,7 @@ experiment: ''
 env_path: ''
 
 # if set to positive integer, overrides the default number of environments
-num_envs: ''
+num_envs: 1
 
 # seed - set to -1 to choose random seed
 seed: 42
@@ -23,7 +23,7 @@ seed: 42
 torch_deterministic: False
 
 # set the maximum number of learning iterations to train for. overrides default per-environment setting
-max_iterations: ''
+max_iterations: 2
 
 ## Device config
 #  'physx' or 'flex'
@@ -31,7 +31,7 @@ physics_engine: 'physx'
 # whether to use cpu or gpu pipeline
 pipeline: 'gpu'
 # device for running physics simulation
-sim_device: 'cuda:0'
+sim_device: 'cpu'
 # device to run RL
 rl_device: 'cuda:0'
 graphics_device_id: 0
@@ -43,7 +43,7 @@ num_subscenes: 4 # Splits the simulation into N physics scenes and runs each one
 
 # RLGames Arguments
 # test - if set, run policy in inference mode (requires setting checkpoint to load)
-test: False
+test: True
 # used to set checkpoint path
 checkpoint: ''
 # set sigma when restoring network
