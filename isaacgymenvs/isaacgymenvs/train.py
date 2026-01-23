@@ -164,6 +164,7 @@ def launch_rlg_hydra(cfg: DictConfig):
     rlg_config_dict = preprocess_train_config(cfg, rlg_config_dict)
 
     # register new AMP network builder and agent
+    # AMP: adversarial motion planners
     def build_runner(algo_observer):
         runner = Runner(algo_observer)
         runner.algo_factory.register_builder('amp_continuous', lambda **kwargs : amp_continuous.AMPAgent(**kwargs))
@@ -203,7 +204,7 @@ def launch_rlg_hydra(cfg: DictConfig):
     statistics = runner.run({
         'train': not cfg.test,
         'play': cfg.test,
-        'checkpoint' : cfg.checkpoint,
+        'checkpoint' : cfg.checkpoint if cfg.test else '',
         'sigma': cfg.sigma if cfg.sigma != '' else None
     })
 

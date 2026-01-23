@@ -35,44 +35,49 @@ from isaacgym.torch_utils import *
 from .base.vec_task import VecTask
 
 
-class FrankaCabinet(VecTask):
+class FR3Base(VecTask):
 
     def __init__(self, cfg, rl_device, sim_device, graphics_device_id, headless, virtual_screen_capture, force_render):
         self.cfg = cfg
 
         self.max_episode_length = self.cfg["env"]["episodeLength"]
-
+        # Multiplier applied to policy actions before sending to actuators
         self.action_scale = self.cfg["env"]["actionScale"]
         self.start_position_noise = self.cfg["env"]["startPositionNoise"]
         self.start_rotation_noise = self.cfg["env"]["startRotationNoise"]
-        self.num_props = self.cfg["env"]["numProps"]
+        # Number of additional objects (blocks, tools, etc.)
+        # self.num_props = self.cfg["env"]["numProps"]
+        # PhysX performance optimization
         self.aggregate_mode = self.cfg["env"]["aggregateMode"]
-
+        # Scaling factor for joint velocities in observations
         self.dof_vel_scale = self.cfg["env"]["dofVelocityScale"]
+        # weight scaling factor
         self.dist_reward_scale = self.cfg["env"]["distRewardScale"]
         self.rot_reward_scale = self.cfg["env"]["rotRewardScale"]
         self.around_handle_reward_scale = self.cfg["env"]["aroundHandleRewardScale"]
         self.open_reward_scale = self.cfg["env"]["openRewardScale"]
         self.finger_dist_reward_scale = self.cfg["env"]["fingerDistRewardScale"]
         self.action_penalty_scale = self.cfg["env"]["actionPenaltyScale"]
-
+        # Whether to draw debug lines / frames
         self.debug_viz = self.cfg["env"]["enableDebugVis"]
 
         self.up_axis = "z"
         self.up_axis_idx = 2
-
+        # A task-specific geometric constant.
         self.distX_offset = 0.04
         self.dt = 1/60.
 
-        # prop dimensions
-        self.prop_width = 0.08
-        self.prop_height = 0.08
-        self.prop_length = 0.08
-        self.prop_spacing = 0.09
+        # # prop dimensions
+        # self.prop_width = 0.08
+        # self.prop_height = 0.08
+        # self.prop_length = 0.08
+        # self.prop_spacing = 0.09
 
+        # useless?
         num_obs = 23
         num_acts = 9
 
+        # NN input output size
         self.cfg["env"]["numObservations"] = 23
         self.cfg["env"]["numActions"] = 9
 
@@ -89,7 +94,9 @@ class FrankaCabinet(VecTask):
 
         # create some wrapper tensors for different slices
         self.franka_default_dof_pos = to_torch([1.157, -1.066, -0.155, -2.239, -1.841, 1.003, 0.469, 0.035, 0.035], device=self.device)
+        # converted to torch tensor
         self.dof_state = gymtorch.wrap_tensor(dof_state_tensor)
+        # flatten and ..?
         self.franka_dof_state = self.dof_state.view(self.num_envs, -1, 2)[:, :self.num_franka_dofs]
         self.franka_dof_pos = self.franka_dof_state[..., 0]
         self.franka_dof_vel = self.franka_dof_state[..., 1]
@@ -102,13 +109,14 @@ class FrankaCabinet(VecTask):
 
         self.root_state_tensor = gymtorch.wrap_tensor(actor_root_state_tensor).view(self.num_envs, -1, 13)
 
-        if self.num_props > 0:
-            self.prop_states = self.root_state_tensor[:, 2:]
+        # if self.num_props > 0:
+        #     # the first one is franka and second is cabinet
+        #     self.prop_states = self.root_state_tensor[:, 2:]
 
         self.num_dofs = self.gym.get_sim_dof_count(self.sim) // self.num_envs
         self.franka_dof_targets = torch.zeros((self.num_envs, self.num_dofs), dtype=torch.float, device=self.device)
-
-        self.global_indices = torch.arange(self.num_envs * (2 + self.num_props), dtype=torch.int32, device=self.device).view(self.num_envs, -1)
+        # Used for batched resets
+        self.global_indices = torch.arange(self.num_envs * 2, dtype=torch.int32, device=self.device).view(self.num_envs, -1)
 
         self.successes = torch.zeros(self.num_envs, dtype=torch.float, device=self.device)
         self.consecutive_successes = torch.zeros(1, dtype=torch.float, device=self.device)
@@ -123,14 +131,17 @@ class FrankaCabinet(VecTask):
         self.sim = super().create_sim(
             self.device_id, self.graphics_device_id, self.physics_engine, self.sim_params)
         self._create_ground_plane()
-        self._create_envs(self.num_envs, self.cfg["env"]['envSpacing'], int(np.sqrt(self.num_envs)))
+        self._create_envs()
 
     def _create_ground_plane(self):
         plane_params = gymapi.PlaneParams()
         plane_params.normal = gymapi.Vec3(0.0, 0.0, 1.0)
         self.gym.add_ground(self.sim, plane_params)
 
-    def _create_envs(self, num_envs, spacing, num_per_row):
+    def _create_envs(self):  #TODO: set a suitable spacing/asset files for my task.
+        spacing = self.cfg["env"]['envSpacing']
+        num_per_row = int(np.sqrt(self.num_envs))
+
         lower = gymapi.Vec3(-spacing, -spacing, 0.0)
         upper = gymapi.Vec3(spacing, spacing, spacing)
 
@@ -150,7 +161,7 @@ class FrankaCabinet(VecTask):
         asset_options.collapse_fixed_joints = True
         asset_options.disable_gravity = True
         asset_options.thickness = 0.001
-        asset_options.default_dof_drive_mode = gymapi.DOF_MODE_POS
+        asset_options.default_dof_drive_mode = gymapi.DOF_MODE_POS #TODO
         asset_options.use_mesh_materials = True
         franka_asset = self.gym.load_asset(self.sim, asset_root, franka_asset_file, asset_options)
 
@@ -159,6 +170,12 @@ class FrankaCabinet(VecTask):
         asset_options.collapse_fixed_joints = True
         asset_options.disable_gravity = False
         asset_options.default_dof_drive_mode = gymapi.DOF_MODE_NONE
+        '''
+        gymapi.DOF_MODE_NONE
+        gymapi.DOF_MODE_POS
+        gymapi.DOF_MODE_VEL
+        gymapi.DOF_MODE_EFFORT
+        '''
         asset_options.armature = 0.005
         cabinet_asset = self.gym.load_asset(self.sim, asset_root, cabinet_asset_file, asset_options)
 
@@ -176,6 +193,7 @@ class FrankaCabinet(VecTask):
         print("num cabinet dofs: ", self.num_cabinet_dofs)
 
         # set franka dof properties
+        #TODO: read in detail
         franka_dof_props = self.gym.get_asset_dof_properties(franka_asset)
         self.franka_dof_lower_limits = []
         self.franka_dof_upper_limits = []
@@ -203,10 +221,10 @@ class FrankaCabinet(VecTask):
         for i in range(self.num_cabinet_dofs):
             cabinet_dof_props['damping'][i] = 10.0
 
-        # create prop assets
-        box_opts = gymapi.AssetOptions()
-        box_opts.density = 400
-        prop_asset = self.gym.create_box(self.sim, self.prop_width, self.prop_height, self.prop_width, box_opts)
+        # # create prop assets
+        # box_opts = gymapi.AssetOptions()
+        # box_opts.density = 400
+        # prop_asset = self.gym.create_box(self.sim, self.prop_width, self.prop_height, self.prop_width, box_opts)
 
         franka_start_pose = gymapi.Transform()
         franka_start_pose.p = gymapi.Vec3(1.0, 0.0, 0.0)
@@ -216,19 +234,19 @@ class FrankaCabinet(VecTask):
         cabinet_start_pose.p = gymapi.Vec3(*get_axis_params(0.4, self.up_axis_idx))
 
         # compute aggregate size
+        # aggregate is used for reserving memory in advance
         num_franka_bodies = self.gym.get_asset_rigid_body_count(franka_asset)
         num_franka_shapes = self.gym.get_asset_rigid_shape_count(franka_asset)
         num_cabinet_bodies = self.gym.get_asset_rigid_body_count(cabinet_asset)
         num_cabinet_shapes = self.gym.get_asset_rigid_shape_count(cabinet_asset)
-        num_prop_bodies = self.gym.get_asset_rigid_body_count(prop_asset)
-        num_prop_shapes = self.gym.get_asset_rigid_shape_count(prop_asset)
-        max_agg_bodies = num_franka_bodies + num_cabinet_bodies + self.num_props * num_prop_bodies
-        max_agg_shapes = num_franka_shapes + num_cabinet_shapes + self.num_props * num_prop_shapes
+
+        max_agg_bodies = num_franka_bodies + num_cabinet_bodies
+        max_agg_shapes = num_franka_shapes + num_cabinet_shapes
 
         self.frankas = []
         self.cabinets = []
-        self.default_prop_states = []
-        self.prop_start = []
+        # self.default_prop_states = []
+        # self.prop_start = []
         self.envs = []
 
         for i in range(self.num_envs):
@@ -243,12 +261,12 @@ class FrankaCabinet(VecTask):
             franka_actor = self.gym.create_actor(env_ptr, franka_asset, franka_start_pose, "franka", i, 1, 0)
             self.gym.set_actor_dof_properties(env_ptr, franka_actor, franka_dof_props)
 
-            if self.aggregate_mode == 2:
+            if self.aggregate_mode == 2: # mode 2 recommened for manipulation
                 self.gym.begin_aggregate(env_ptr, max_agg_bodies, max_agg_shapes, True)
 
             cabinet_pose = cabinet_start_pose
             cabinet_pose.p.x += self.start_position_noise * (np.random.rand() - 0.5)
-            dz = 0.5 * np.random.rand()
+            dz = 0.5 * np.random.rand() # trick to avoid starting in the ground?
             dy = np.random.rand() - 0.5
             cabinet_pose.p.y += self.start_position_noise * dy
             cabinet_pose.p.z += self.start_position_noise * dz
@@ -258,35 +276,35 @@ class FrankaCabinet(VecTask):
             if self.aggregate_mode == 1:
                 self.gym.begin_aggregate(env_ptr, max_agg_bodies, max_agg_shapes, True)
 
-            if self.num_props > 0:
-                self.prop_start.append(self.gym.get_sim_actor_count(self.sim))
-                drawer_handle = self.gym.find_actor_rigid_body_handle(env_ptr, cabinet_actor, "drawer_top")
-                drawer_pose = self.gym.get_rigid_transform(env_ptr, drawer_handle)
+            # if self.num_props > 0:
+                # self.prop_start.append(self.gym.get_sim_actor_count(self.sim))
+                # drawer_handle = self.gym.find_actor_rigid_body_handle(env_ptr, cabinet_actor, "drawer_top")
+                # drawer_pose = self.gym.get_rigid_transform(env_ptr, drawer_handle)
 
-                props_per_row = int(np.ceil(np.sqrt(self.num_props)))
-                xmin = -0.5 * self.prop_spacing * (props_per_row - 1)
-                yzmin = -0.5 * self.prop_spacing * (props_per_row - 1)
+                # props_per_row = int(np.ceil(np.sqrt(self.num_props)))
+                # xmin = -0.5 * self.prop_spacing * (props_per_row - 1)
+                # yzmin = -0.5 * self.prop_spacing * (props_per_row - 1)
 
-                prop_count = 0
-                for j in range(props_per_row):
-                    prop_up = yzmin + j * self.prop_spacing
-                    for k in range(props_per_row):
-                        if prop_count >= self.num_props:
-                            break
-                        propx = xmin + k * self.prop_spacing
-                        prop_state_pose = gymapi.Transform()
-                        prop_state_pose.p.x = drawer_pose.p.x + propx
-                        propz, propy = 0, prop_up
-                        prop_state_pose.p.y = drawer_pose.p.y + propy
-                        prop_state_pose.p.z = drawer_pose.p.z + propz
-                        prop_state_pose.r = gymapi.Quat(0, 0, 0, 1)
-                        prop_handle = self.gym.create_actor(env_ptr, prop_asset, prop_state_pose, "prop{}".format(prop_count), i, 0, 0)
-                        prop_count += 1
+                # prop_count = 0
+                # for j in range(props_per_row):
+                #     prop_up = yzmin + j * self.prop_spacing
+                #     for k in range(props_per_row):
+                #         if prop_count >= self.num_props:
+                #             break
+                #         propx = xmin + k * self.prop_spacing
+                #         prop_state_pose = gymapi.Transform()
+                #         prop_state_pose.p.x = drawer_pose.p.x + propx
+                #         propz, propy = 0, prop_up
+                #         prop_state_pose.p.y = drawer_pose.p.y + propy
+                #         prop_state_pose.p.z = drawer_pose.p.z + propz
+                #         prop_state_pose.r = gymapi.Quat(0, 0, 0, 1)
+                #         prop_handle = self.gym.create_actor(env_ptr, prop_asset, prop_state_pose, "prop{}".format(prop_count), i, 0, 0)
+                #         prop_count += 1
 
-                        prop_idx = j * props_per_row + k
-                        self.default_prop_states.append([prop_state_pose.p.x, prop_state_pose.p.y, prop_state_pose.p.z,
-                                                         prop_state_pose.r.x, prop_state_pose.r.y, prop_state_pose.r.z, prop_state_pose.r.w,
-                                                         0, 0, 0, 0, 0, 0])
+                #         prop_idx = j * props_per_row + k
+                #         self.default_prop_states.append([prop_state_pose.p.x, prop_state_pose.p.y, prop_state_pose.p.z,
+                #                                          prop_state_pose.r.x, prop_state_pose.r.y, prop_state_pose.r.z, prop_state_pose.r.w,
+                #                                          0, 0, 0, 0, 0, 0])
             if self.aggregate_mode > 0:
                 self.gym.end_aggregate(env_ptr)
 
@@ -294,11 +312,12 @@ class FrankaCabinet(VecTask):
             self.frankas.append(franka_actor)
             self.cabinets.append(cabinet_actor)
 
+        #TODO: modify to adjust
         self.hand_handle = self.gym.find_actor_rigid_body_handle(env_ptr, franka_actor, "panda_link7")
         self.drawer_handle = self.gym.find_actor_rigid_body_handle(env_ptr, cabinet_actor, "drawer_top")
         self.lfinger_handle = self.gym.find_actor_rigid_body_handle(env_ptr, franka_actor, "panda_leftfinger")
         self.rfinger_handle = self.gym.find_actor_rigid_body_handle(env_ptr, franka_actor, "panda_rightfinger")
-        self.default_prop_states = to_torch(self.default_prop_states, device=self.device, dtype=torch.float).view(self.num_envs, self.num_props, 13)
+        # self.default_prop_states = to_torch(self.default_prop_states, device=self.device, dtype=torch.float).view(self.num_envs, self.num_props, 13)
 
         self.init_data()
 
@@ -318,7 +337,7 @@ class FrankaCabinet(VecTask):
         hand_pose_inv = hand_pose.inverse()
         grasp_pose_axis = 1
         franka_local_grasp_pose = hand_pose_inv * finger_pose
-        franka_local_grasp_pose.p += gymapi.Vec3(*get_axis_params(0.04, grasp_pose_axis))
+        franka_local_grasp_pose.p += gymapi.Vec3(*get_axis_params(0.04, grasp_pose_axis)) #TODO: to modify
         self.franka_local_grasp_pos = to_torch([franka_local_grasp_pose.p.x, franka_local_grasp_pose.p.y,
                                                 franka_local_grasp_pose.p.z], device=self.device).repeat((self.num_envs, 1))
         self.franka_local_grasp_rot = to_torch([franka_local_grasp_pose.r.x, franka_local_grasp_pose.r.y,
@@ -349,7 +368,17 @@ class FrankaCabinet(VecTask):
         self.franka_rfinger_rot = torch.zeros_like(self.franka_local_grasp_rot)
 
     def compute_reward(self, actions):
-        self.rew_buf[:], self.reset_buf[:], self.successes[:], self.consecutive_successes[:] = compute_franka_reward(
+        # self.rew_buf[:], self.reset_buf[:], self.successes[:], self.consecutive_successes[:] = compute_franka_reward(
+        #     self.reset_buf, self.progress_buf, self.successes, self.consecutive_successes, self.actions, self.cabinet_dof_pos,
+        #     self.franka_grasp_pos, self.drawer_grasp_pos, self.franka_grasp_rot, self.drawer_grasp_rot,
+        #     self.franka_lfinger_pos, self.franka_rfinger_pos,
+        #     self.gripper_forward_axis, self.drawer_inward_axis, self.gripper_up_axis, self.drawer_up_axis,
+        #     self.num_envs, self.dist_reward_scale, self.rot_reward_scale, self.around_handle_reward_scale, self.open_reward_scale,
+        #     self.finger_dist_reward_scale, self.action_penalty_scale, self.distX_offset, self.max_episode_length
+        # )
+
+
+        self.rew_buf[:], self.reset_buf[:], self.successes[:], self.consecutive_successes[:] = compute_franka_reward_simple(
             self.reset_buf, self.progress_buf, self.successes, self.consecutive_successes, self.actions, self.cabinet_dof_pos,
             self.franka_grasp_pos, self.drawer_grasp_pos, self.franka_grasp_rot, self.drawer_grasp_rot,
             self.franka_lfinger_pos, self.franka_rfinger_pos,
@@ -357,6 +386,9 @@ class FrankaCabinet(VecTask):
             self.num_envs, self.dist_reward_scale, self.rot_reward_scale, self.around_handle_reward_scale, self.open_reward_scale,
             self.finger_dist_reward_scale, self.action_penalty_scale, self.distX_offset, self.max_episode_length
         )
+
+
+
 
         self.extras['successes'] = self.successes
         self.extras['consecutive_successes'] = self.consecutive_successes.mean() 
@@ -404,13 +436,13 @@ class FrankaCabinet(VecTask):
         # reset cabinet
         self.cabinet_dof_state[env_ids, :] = torch.zeros_like(self.cabinet_dof_state[env_ids])
 
-        # reset props
-        if self.num_props > 0:
-            prop_indices = self.global_indices[env_ids, 2:].flatten()
-            self.prop_states[env_ids] = self.default_prop_states[env_ids]
-            self.gym.set_actor_root_state_tensor_indexed(self.sim,
-                                                         gymtorch.unwrap_tensor(self.root_state_tensor),
-                                                         gymtorch.unwrap_tensor(prop_indices), len(prop_indices))
+        # # reset props
+        # if self.num_props > 0:
+        #     prop_indices = self.global_indices[env_ids, 2:].flatten()
+        #     self.prop_states[env_ids] = self.default_prop_states[env_ids]
+        #     self.gym.set_actor_root_state_tensor_indexed(self.sim,
+        #                                                  gymtorch.unwrap_tensor(self.root_state_tensor),
+        #                                                  gymtorch.unwrap_tensor(prop_indices), len(prop_indices))
 
         multi_env_ids_int32 = self.global_indices[env_ids, :2].flatten()
         self.gym.set_dof_position_target_tensor_indexed(self.sim,
@@ -575,4 +607,43 @@ def compute_franka_reward(
     consecutive_successes = torch.where(reset_buf > 0, successes * reset_buf, consecutive_successes).mean()
 
     # rewards = cabinet_dof_pos[:, 3] > 0.39
+    return rewards, reset_buf, successes, consecutive_successes
+
+
+@torch.jit.script
+def compute_franka_reward_simple(
+    reset_buf, progress_buf, successes, consecutive_successes, actions, cabinet_dof_pos,
+    franka_grasp_pos, drawer_grasp_pos, franka_grasp_rot, drawer_grasp_rot,
+    franka_lfinger_pos, franka_rfinger_pos,
+    gripper_forward_axis, drawer_inward_axis, gripper_up_axis, drawer_up_axis,
+    num_envs, dist_reward_scale, rot_reward_scale, around_handle_reward_scale, open_reward_scale,
+    finger_dist_reward_scale, action_penalty_scale, distX_offset, max_episode_length
+):
+   # type: (Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, int, float, float, float, float, float, float, float, float) -> Tuple[Tensor, Tensor, Tensor, Tensor]
+
+    # distance from hand to the drawer
+    d = torch.norm(franka_grasp_pos - drawer_grasp_pos, p=2, dim=-1)
+    dist_reward = 1.0 / (1.0 + d ** 2)
+    dist_reward *= dist_reward
+    dist_reward = torch.where(d <= 0.02, dist_reward * 2, dist_reward)
+
+
+    # -------- Action regularization --------
+    action_penalty = torch.sum(actions * actions, dim=-1)
+
+    rewards = dist_reward_scale * dist_reward - action_penalty_scale * action_penalty
+
+    # -------- Success definition --------
+    success = d < 0.05  # 5 cm threshold
+
+    successes = torch.where(success, torch.ones_like(successes), successes)
+
+    # reset if drawer is open or max length reached
+    successes = torch.where(cabinet_dof_pos[:, 3] > 0.39, torch.ones_like(successes), successes)
+    reset_buf = torch.where(cabinet_dof_pos[:, 3] > 0.39, torch.ones_like(reset_buf), reset_buf)
+    reset_buf = torch.where(progress_buf >= max_episode_length - 1, torch.ones_like(reset_buf), reset_buf)
+
+    consecutive_successes = torch.where(reset_buf > 0, successes * reset_buf, consecutive_successes).mean()
+
+
     return rewards, reset_buf, successes, consecutive_successes

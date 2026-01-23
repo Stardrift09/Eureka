@@ -17,7 +17,7 @@ env:
   enableDebugVis: false
   envSpacing: 0.75
   env_name: shadow_handGPT
-  episodeLength: 10
+  episodeLength: 600
   fallDistance: 0.24
   fallPenalty: 0.0
   forceDecay: 0.99

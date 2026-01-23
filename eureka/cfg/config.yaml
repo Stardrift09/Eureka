@@ -1,6 +1,6 @@
 defaults:
   - _self_
-  - env: shadow_hand
+  - env: franka_cabinet
   - override hydra/launcher: local
   - override hydra/output: local
 
@@ -9,19 +9,19 @@ hydra:
     chdir: True
 
 # LLM parameters
-model: gpt-4.1  # LLM model (other options are gpt-4, gpt-4-0613, gpt-3.5-turbo-16k-0613)
+model: gpt-5.2  # LLM model (other options are gpt-4, gpt-4-0613, gpt-3.5-turbo-16k-0613)
 temperature: 1.0
 suffix: GPT  # suffix for generated files (indicates LLM model)
 
 # Eureka parameters
-iteration: 1 # how many iterations of Eureka to run
-sample: 3 # number of Eureka samples to generate per iteration
-max_iterations: 2 # RL Policy training iterations (decrease this to make the feedback loop faster)
+iteration: 5 # how many iterations of Eureka to run
+sample: 16 # number of Eureka samples to generate per iteration
+max_iterations: 5000 # RL Policy training iterations (decrease this to make the feedback loop faster)
 num_eval: 5 # number of evaluation episodes to run for the final reward
-capture_video: False # whether to capture policy rollout videos
+capture_video: True # whether to capture policy rollout videos
 
 # Device configuration
-sim_device: cpu # device for physics simulation (cuda:0 or cpu)
+sim_device: cuda:0 # device for physics simulation (cuda:0 or cpu)
 rl_device: cuda:0 # device for RL training (cuda:0 or cpu)
 graphics_device_id: 0 # GPU ID for rendering
 

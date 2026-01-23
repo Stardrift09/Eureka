@@ -10,6 +10,7 @@ import subprocess
 from pathlib import Path
 import shutil
 import time 
+import pdb
 
 from utils.misc import * 
 from utils.file_utils import find_files_with_substring, load_tensorboard_logs
@@ -71,7 +72,7 @@ def main(cfg):
     max_success_overall = DUMMY_FAILURE
     max_success_reward_correlation_overall = DUMMY_FAILURE
     max_reward_code_path = None 
-    
+    test = False
     # Eureka generation loop
     for iter in range(cfg.iteration):
         # Get Eureka response
@@ -80,7 +81,7 @@ def main(cfg):
         total_samples = 0
         total_token = 0
         total_completion_token = 0
-        chunk_size = cfg.sample if "gpt-3.5" in model else 4
+        chunk_size = cfg.sample if "gpt-3.5" in model else 4 # actually how many completions, not chunk_size
 
         logging.info(f"Iteration {iter}: Generating {cfg.sample} samples with {cfg.model}")
 
@@ -89,63 +90,16 @@ def main(cfg):
                 break
             for attempt in range(1000):
                 try:
-                    # response_cur = openai.ChatCompletion.create(
-                    #     model=model,
-                    #     messages=messages,
-                    #     temperature=cfg.temperature,
-                    #     n=chunk_size
-                    # )
-                    logging.info("using fixed repsonse")
-                    response_cur = {
-    "choices": [
-        {
-            "message": {
-                "content": """```python
-import torch
-from typing import Tuple, Dict
-
-@torch.jit.script
-def compute_reward(
-    object_rot: torch.Tensor,   # (num_envs, 4)
-    goal_rot: torch.Tensor,     # (num_envs, 4)
-    object_angvel: torch.Tensor # (num_envs, 3)
-) -> Tuple[torch.Tensor, Dict[str, torch.Tensor]]:
-    eps = 1e-6
-    object_rot_norm = torch.norm(object_rot, dim=-1, keepdim=True).clamp_min(eps)
-    normalized_object_rot = object_rot / object_rot_norm
-    goal_rot_norm = torch.norm(goal_rot, dim=-1, keepdim=True).clamp_min(eps)
-    normalized_goal_rot = goal_rot / goal_rot_norm
-    goal_rot_conj = torch.cat([-normalized_goal_rot[:, :3], normalized_goal_rot[:, 3:]], dim=-1)
-    ox, oy, oz, ow = normalized_object_rot[:, 0], normalized_object_rot[:, 1], normalized_object_rot[:, 2], normalized_object_rot[:, 3]
-    gx, gy, gz, gw = goal_rot_conj[:, 0], goal_rot_conj[:, 1], goal_rot_conj[:, 2], goal_rot_conj[:, 3]
-    rx = ow * gx + ox * gw + oy * gz - oz * gy
-    ry = ow * gy - ox * gz + oy * gw + oz * gx
-    rz = ow * gz + ox * gy - oy * gx + oz * gw
-    rw = ow * gw - ox * gx - oy * gy - oz * gz
-    relative_quat = torch.stack([rx, ry, rz, rw], dim=-1)
-    rel_norm = torch.norm(relative_quat, dim=-1, keepdim=True).clamp_min(eps)
-    relative_quat = relative_quat / rel_norm
-    abs_w = torch.abs(relative_quat[:, 3]).clamp(0., 1.)
-    angle_error = 2.0 * torch.acos(abs_w)
-    r_orient = torch.exp(-2.0 * angle_error)
-    angvel_norm = torch.norm(object_angvel, dim=-1)
-    r_spin = (angle_error > 0.3).to(object_rot.dtype) * torch.exp(-2.0 * torch.abs(angvel_norm - 2.0))
-    r_stable = (angle_error <= 0.3).to(object_rot.dtype) * torch.exp(-5.0 * angvel_norm)
-    reward = 1.0 * r_orient + 0.1 * r_spin + 0.1 * r_stable
-    info = {
-        "r_orient": r_orient,
-        "r_spin": r_spin,
-        "r_stable": r_stable,
-        "angle_error": angle_error,
-        "angvel_norm": angvel_norm,
-    }
-    return reward, info
-```"""
-            }
-        }
-    ],
-    "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
-}
+                    if test:
+                        response_cur = last_response #TODO: to make last response done automatically
+                    else:
+                        response_cur = openai.ChatCompletion.create(
+                            model=model,
+                            messages=messages,
+                            temperature=cfg.temperature,
+                            n=chunk_size
+                        )
+                    # pdb.set_trace()
                     total_samples += chunk_size
                     break
                 except Exception as e:
@@ -172,6 +126,7 @@ def compute_reward(
         code_runs = [] 
         rl_runs = []
         for response_id in range(cfg.sample):
+            logging.info(f"reponse id:{response_id}")
             response_cur = responses[response_id]["message"]["content"]
             logging.info(f"Iteration {iter}: Processing Code Run {response_id}")
 
@@ -249,7 +204,7 @@ def compute_reward(
                                             f'headless={not cfg.capture_video}', f'capture_video={cfg.capture_video}', 'force_render=False',
                                             f'max_iterations={cfg.max_iterations}'],
                                             stdout=f, stderr=f)
-            block_until_training(rl_filepath, log_status=True, iter_num=iter, response_id=response_id)
+            block_until_training_finished(rl_filepath, log_status=True, iter_num=iter, response_id=response_id)
             rl_runs.append(process)
         
         # Gather RL training results and construct reward reflection
@@ -276,7 +231,7 @@ def compute_reward(
                 continue
 
             content = ''
-            traceback_msg = filter_traceback(stdout_str)
+            traceback_msg = filter_traceback(stdout_str) # return '' if no error
 
             if traceback_msg == '':
                 # If RL execution has no error, provide policy statistics feedback
@@ -286,7 +241,7 @@ def compute_reward(
                     if line.startswith('Tensorboard Directory:'):
                         break 
                 tensorboard_logdir = line.split(':')[-1].strip() 
-                tensorboard_logs = load_tensorboard_logs(tensorboard_logdir)
+                tensorboard_logs = load_tensorboard_logs(tensorboard_logdir) #TODO: check
                 max_iterations = np.array(tensorboard_logs['gt_reward']).shape[0]
                 epoch_freq = max(int(max_iterations // 10), 1)
                 
@@ -416,7 +371,7 @@ def compute_reward(
                                         ],
                                         stdout=f, stderr=f)
 
-        block_until_training(rl_filepath)
+        block_until_training_finished(rl_filepath)
         eval_runs.append(process)
 
     reward_code_final_successes = []
@@ -444,6 +399,80 @@ def compute_reward(
     logging.info(f"Final Success Mean: {np.mean(reward_code_final_successes)}, Std: {np.std(reward_code_final_successes)}, Raw: {reward_code_final_successes}")
     logging.info(f"Final Correlation Mean: {np.mean(reward_code_correlations_final)}, Std: {np.std(reward_code_correlations_final)}, Raw: {reward_code_correlations_final}")
     np.savez('final_eval.npz', reward_code_final_successes=reward_code_final_successes, reward_code_correlations_final=reward_code_correlations_final)
+
+last_response = {
+    "choices": [
+        {
+            "message": {
+                "content": """```python
+import torch
+from typing import Tuple, Dict
+
+@torch.jit.script
+def compute_reward(
+    object_rot: torch.Tensor,    # (num_envs, 4)
+    goal_rot: torch.Tensor,      # (num_envs, 4)
+    object_angvel: torch.Tensor  # (num_envs, 3)
+) -> Tuple[torch.Tensor, Dict[str, torch.Tensor]]:
+    # Compute relative quaternion: quat_rel = object_rot * quat_conjugate(goal_rot)
+    # Quaternion conjugate: (w, x, y, z) -> (w, -x, -y, -z)
+    quat_conj_goal = torch.empty_like(goal_rot)
+    quat_conj_goal[..., 0] = goal_rot[..., 0]
+    quat_conj_goal[..., 1] = -goal_rot[..., 1]
+    quat_conj_goal[..., 2] = -goal_rot[..., 2]
+    quat_conj_goal[..., 3] = -goal_rot[..., 3]
+
+    # Quaternion multiplication: (a0, a1, a2, a3) * (b0, b1, b2, b3)
+    a = object_rot
+    b = quat_conj_goal
+    quat_rel = torch.empty_like(object_rot)
+    quat_rel[..., 0] = a[..., 0]*b[..., 0] - a[..., 1]*b[..., 1] - a[..., 2]*b[..., 2] - a[..., 3]*b[..., 3]
+    quat_rel[..., 1] = a[..., 0]*b[..., 1] + a[..., 1]*b[..., 0] + a[..., 2]*b[..., 3] - a[..., 3]*b[..., 2]
+    quat_rel[..., 2] = a[..., 0]*b[..., 2] - a[..., 1]*b[..., 3] + a[..., 2]*b[..., 0] + a[..., 3]*b[..., 1]
+    quat_rel[..., 3] = a[..., 0]*b[..., 3] + a[..., 1]*b[..., 2] - a[..., 2]*b[..., 1] + a[..., 3]*b[..., 0]
+
+    # Compute angle (in radians) between quaternions. Clamp cos(theta) for numerical stability
+    abs_quat_rel_0 = torch.clamp(torch.abs(quat_rel[..., 0]), 0.0, 1.0)
+    rot_dist = 2.0 * torch.acos(abs_quat_rel_0)
+
+    # Reward for minimizing orientation difference (exponential shaping)
+    orientation_temp = torch.tensor(0.5, device=object_rot.device)  # radians
+    orientation_reward = torch.exp(-rot_dist / orientation_temp)
+
+    # Encourage stopping the object (low angular velocity) when close to desired orientation
+    angvel_norm = torch.norm(object_angvel, dim=-1)
+    near_goal = (rot_dist < 0.2).to(object_rot.dtype)
+    angvel_temp = torch.tensor(0.5, device=object_rot.device)  # rad/s
+    angvel_reward = torch.exp(-angvel_norm / angvel_temp)
+    angvel_reward = near_goal * angvel_reward
+
+    total_reward = 2.0 * orientation_reward + 0.5 * angvel_reward
+
+    reward_dict: Dict[str, torch.Tensor] = {
+        "orientation_reward": orientation_reward,
+        "angvel_reward": angvel_reward,
+        "rot_dist": rot_dist,
+        "angvel_norm": angvel_norm
+    }
+
+    return total_reward, reward_dict
+```"""
+            }
+        }
+    ],
+    "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+}
+
+
+
+
+
+
+
+
+
+
+
 
 
 if __name__ == "__main__":

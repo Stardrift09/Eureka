@@ -1,6 +1,6 @@
 defaults:
   - _self_
-  - task: Ant
+  - task: FR3Base
   - train: ${task}PPO
   - hydra/job_logging: disabled
   - override hydra/launcher:  local
@@ -15,7 +15,7 @@ experiment: ''
 env_path: ''
 
 # if set to positive integer, overrides the default number of environments
-num_envs: 1
+num_envs: ''
 
 # seed - set to -1 to choose random seed
 seed: 42
@@ -23,7 +23,7 @@ seed: 42
 torch_deterministic: False
 
 # set the maximum number of learning iterations to train for. overrides default per-environment setting
-max_iterations: 2
+max_iterations: 4000
 
 ## Device config
 #  'physx' or 'flex'
@@ -31,7 +31,7 @@ physics_engine: 'physx'
 # whether to use cpu or gpu pipeline
 pipeline: 'gpu'
 # device for running physics simulation
-sim_device: 'cpu'
+sim_device: 'cuda:0'
 # device to run RL
 rl_device: 'cuda:0'
 graphics_device_id: 0
@@ -45,7 +45,7 @@ num_subscenes: 4 # Splits the simulation into N physics scenes and runs each one
 # test - if set, run policy in inference mode (requires setting checkpoint to load)
 test: True
 # used to set checkpoint path
-checkpoint: ''
+checkpoint: checkpoints/FR3Base.pth
 # set sigma when restoring network
 sigma: ''
 # set to True to use multi-gpu horovod training
@@ -61,14 +61,14 @@ wandb_project: 'isaac_gpt'
 wandb_tags: []
 wandb_logcode_dir: '' 
 
-capture_video: False
+capture_video: True
 capture_video_freq: 5000
 capture_video_len: 200
-force_render: False
+force_render: True
 
 # disables rendering
 # headless: False
-headless: True 
+headless: False 
 
 # set default task and default training config based on task
 # defaults:
